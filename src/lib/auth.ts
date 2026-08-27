@@ -1,96 +1,98 @@
+import { supabase } from "@/lib/supabase";
 import { Avatar, User } from "@/types";
 
-// AVISO: autenticação 100% local (localStorage), sem servidor.
-// Serve para separar dados por usuário e estudar o fluxo de login,
-// mas não tem o nível de segurança de um backend real (sem salt por
-// usuário, sem rate limiting, sem rotação de sessão). Não use com
-// dados sensíveis de verdade em produção sem um backend adequado.
+// Autenticação real via Supabase Auth: a senha nunca fica visível nem para
+// o próprio banco (o Supabase guarda apenas um hash), e cada sessão usa um
+// token que expira e é renovado automaticamente.
 
-const USERS_KEY = "financas:users";
-const SESSION_KEY = "financas:session";
-
-interface StoredUser extends User {
-  passwordHash: string;
-}
-
-async function hashPassword(password: string): Promise<string> {
-  const data = new TextEncoder().encode(password);
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-function getUsers(): StoredUser[] {
-  try {
-    return JSON.parse(localStorage.getItem(USERS_KEY) ?? "[]") as StoredUser[];
-  } catch {
-    return [];
-  }
-}
-
-function saveUsers(users: StoredUser[]) {
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
-}
+export type AuthResult =
+  | { status: "success"; user: User }
+  | { status: "confirm_email" }
+  | { status: "error"; message: string };
 
 export async function registerUser(
   name: string,
   email: string,
   password: string,
-  avatar?: Avatar
-): Promise<{ user: User } | { error: string }> {
-  const normalizedEmail = email.trim().toLowerCase();
-  const users = getUsers();
+  avatar: Avatar
+): Promise<AuthResult> {
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim().toLowerCase(),
+    password,
+    options: { data: { name: name.trim() } },
+  });
 
-  if (users.some((u) => u.email === normalizedEmail)) {
-    return { error: "Já existe uma conta com esse e-mail." };
+  if (error) return { status: "error", message: translateAuthError(error.message) };
+  if (!data.user) return { status: "error", message: "Não foi possível criar a conta." };
+
+  if (!data.session) {
+    // Confirmação de e-mail está ativada nas configurações do projeto Supabase.
+    return { status: "confirm_email" };
   }
 
-  const passwordHash = await hashPassword(password);
-  const user: StoredUser = {
-    id: crypto.randomUUID(),
-    name: name.trim(),
-    email: normalizedEmail,
-    passwordHash,
-    avatar,
+  // O perfil já foi criado automaticamente por um trigger no banco
+  // (ver supabase/schema.sql); aqui só salvamos o avatar escolhido.
+  await supabase
+    .from("profiles")
+    .update({ avatar_type: avatar.type, avatar_value: avatar.value })
+    .eq("id", data.user.id);
+
+  return {
+    status: "success",
+    user: { id: data.user.id, name: name.trim(), email: data.user.email ?? email, avatar },
   };
-
-  saveUsers([...users, user]);
-  localStorage.setItem(SESSION_KEY, user.id);
-
-  return { user: { id: user.id, name: user.name, email: user.email, avatar: user.avatar } };
 }
 
-export async function loginUser(
-  email: string,
-  password: string
-): Promise<{ user: User } | { error: string }> {
-  const normalizedEmail = email.trim().toLowerCase();
-  const users = getUsers();
-  const found = users.find((u) => u.email === normalizedEmail);
+export async function loginUser(email: string, password: string): Promise<AuthResult> {
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
+    password,
+  });
 
-  if (!found) return { error: "E-mail ou senha incorretos." };
+  if (error) return { status: "error", message: translateAuthError(error.message) };
+  if (!data.user) return { status: "error", message: "Não foi possível entrar." };
 
-  const passwordHash = await hashPassword(password);
-  if (passwordHash !== found.passwordHash) {
-    return { error: "E-mail ou senha incorretos." };
-  }
-
-  localStorage.setItem(SESSION_KEY, found.id);
-  return { user: { id: found.id, name: found.name, email: found.email, avatar: found.avatar } };
+  const user = await fetchProfile(data.user.id, data.user.email ?? email, fallbackName(data.user));
+  return { status: "success", user };
 }
 
-export function logoutUser() {
-  localStorage.removeItem(SESSION_KEY);
+export async function logoutUser() {
+  await supabase.auth.signOut();
 }
 
-export function getCurrentUser(): User | null {
-  const sessionId = localStorage.getItem(SESSION_KEY);
-  if (!sessionId) return null;
+export async function getCurrentUser(): Promise<User | null> {
+  const { data } = await supabase.auth.getUser();
+  if (!data.user) return null;
+  return fetchProfile(data.user.id, data.user.email ?? "", fallbackName(data.user));
+}
 
-  const users = getUsers();
-  const found = users.find((u) => u.id === sessionId);
-  if (!found) return null;
+function fallbackName(authUser: { user_metadata?: Record<string, unknown> }): string {
+  return (authUser.user_metadata?.name as string | undefined) ?? "Você";
+}
 
-  return { id: found.id, name: found.name, email: found.email, avatar: found.avatar };
+async function fetchProfile(userId: string, email: string, fallback: string): Promise<User> {
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("name, avatar_type, avatar_value")
+    .eq("id", userId)
+    .maybeSingle();
+
+  return {
+    id: userId,
+    email,
+    name: profile?.name ?? fallback,
+    avatar: profile?.avatar_type
+      ? ({ type: profile.avatar_type, value: profile.avatar_value } as Avatar)
+      : undefined,
+  };
+}
+
+function translateAuthError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("already registered")) return "Já existe uma conta com esse e-mail.";
+  if (lower.includes("invalid login credentials")) return "E-mail ou senha incorretos.";
+  if (lower.includes("password should be at least")) return "A senha precisa ter pelo menos 6 caracteres.";
+  if (lower.includes("unable to validate email")) return "Informe um e-mail válido.";
+  if (lower.includes("email rate limit")) return "Muitas tentativas seguidas. Aguarde um instante e tente de novo.";
+  return "Algo deu errado. Tente novamente.";
 }

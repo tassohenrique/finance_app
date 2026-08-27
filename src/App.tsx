@@ -9,10 +9,18 @@ import { Filters } from "@/components/Filters";
 import { CategoryChart } from "@/components/CategoryChart";
 import { AuthScreen } from "@/components/AuthScreen";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ProfileEditDialog } from "@/components/ProfileEditDialog";
 import { Category, RecurringTemplate, Transaction, User } from "@/types";
-import { loadTransactions, saveTransactions } from "@/lib/storage";
-import { loadTemplates, saveTemplates, generateDueTransactions } from "@/lib/recurring";
+import {
+  loadTransactions,
+  insertTransaction,
+  insertTransactions,
+  updateTransaction,
+  deleteTransaction,
+} from "@/lib/storage";
+import { loadTemplates, insertTemplate, deactivateTemplate, generateDueTransactions } from "@/lib/recurring";
 import { getCurrentUser, logoutUser } from "@/lib/auth";
+import { supabase } from "@/lib/supabase";
 import { applyTheme, getInitialTheme, Theme } from "@/lib/theme";
 import { monthKey } from "@/lib/utils";
 
@@ -23,9 +31,10 @@ export default function App() {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [recurringTemplates, setRecurringTemplates] = useState<RecurringTemplate[]>([]);
-  const [dataLoaded, setDataLoaded] = useState(false);
+  const [loadingData, setLoadingData] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string | "todos">("todos");
   const [selectedCategory, setSelectedCategory] = useState<Category | "todas">("todas");
@@ -34,39 +43,63 @@ export default function App() {
     const initialTheme = getInitialTheme();
     setTheme(initialTheme);
     applyTheme(initialTheme);
-
-    setUser(getCurrentUser());
-    setCheckingSession(false);
   }, []);
 
-  // Carrega os dados do usuário e gera automaticamente os lançamentos
-  // recorrentes que ainda faltam até o mês atual (ex.: aluguel).
+  // Sessão real via Supabase Auth — persiste no navegador e é validada
+  // pelo servidor, não algo que a gente controla manualmente.
   useEffect(() => {
-    if (!user) {
-      setDataLoaded(false);
-      return;
-    }
+    getCurrentUser().then((u) => {
+      setUser(u);
+      setCheckingSession(false);
+    });
 
-    const loadedTransactions = loadTransactions(user.id);
-    const loadedTemplates = loadTemplates(user.id);
-    const due = generateDueTransactions(
-      loadedTemplates,
-      loadedTransactions,
-      new Date().toISOString().slice(0, 10)
-    );
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        setUser(null);
+        setTransactions([]);
+        setRecurringTemplates([]);
+      }
+    });
 
-    setTransactions(due.length > 0 ? [...due, ...loadedTransactions] : loadedTransactions);
-    setRecurringTemplates(loadedTemplates);
-    setDataLoaded(true);
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  // Carrega transações e recorrências do banco, e gera automaticamente os
+  // meses de recorrência que ainda faltam (ex.: aluguel de meses parados).
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    setLoadingData(true);
+
+    (async () => {
+      const [loadedTransactions, loadedTemplates] = await Promise.all([
+        loadTransactions(user.id),
+        loadTemplates(user.id),
+      ]);
+      if (cancelled) return;
+
+      const due = generateDueTransactions(
+        loadedTemplates,
+        loadedTransactions,
+        new Date().toISOString().slice(0, 10)
+      );
+
+      let finalTransactions = loadedTransactions;
+      if (due.length > 0) {
+        const created = await insertTransactions(user.id, due);
+        finalTransactions = [...created, ...loadedTransactions];
+      }
+      if (cancelled) return;
+
+      setTransactions(finalTransactions);
+      setRecurringTemplates(loadedTemplates);
+      setLoadingData(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
-
-  useEffect(() => {
-    if (user && dataLoaded) saveTransactions(user.id, transactions);
-  }, [user, dataLoaded, transactions]);
-
-  useEffect(() => {
-    if (user && dataLoaded) saveTemplates(user.id, recurringTemplates);
-  }, [user, dataLoaded, recurringTemplates]);
 
   function toggleTheme() {
     const next: Theme = theme === "dark" ? "light" : "dark";
@@ -74,8 +107,8 @@ export default function App() {
     applyTheme(next);
   }
 
-  function handleLogout() {
-    logoutUser();
+  async function handleLogout() {
+    await logoutUser();
     setUser(null);
     setTransactions([]);
     setRecurringTemplates([]);
@@ -120,21 +153,23 @@ export default function App() {
     );
   }, [filtered]);
 
-  function handleSubmit(
+  async function handleSubmit(
     data: Omit<Transaction, "id" | "recurringId">,
     editingId?: string,
     makeRecurring?: boolean
   ) {
+    if (!user) return;
+
     if (editingId) {
-      // Preserva o recurringId original (se houver) — editar uma ocorrência
-      // não altera o template, só aquele lançamento específico.
-      setTransactions((prev) => prev.map((t) => (t.id === editingId ? { ...t, ...data } : t)));
+      const ok = await updateTransaction(editingId, data);
+      if (ok) {
+        setTransactions((prev) => prev.map((t) => (t.id === editingId ? { ...t, ...data } : t)));
+      }
       return;
     }
 
     if (makeRecurring) {
-      const template: RecurringTemplate = {
-        id: crypto.randomUUID(),
+      const template = await insertTemplate(user.id, {
         description: data.description,
         amount: data.amount,
         type: data.type,
@@ -142,19 +177,19 @@ export default function App() {
         dayOfMonth: Number(data.date.split("-")[2]),
         startMonth: monthKey(data.date),
         active: true,
-      };
+      });
+      if (!template) return;
 
-      const newTemplates = [...recurringTemplates, template];
-      setRecurringTemplates(newTemplates);
+      setRecurringTemplates((prev) => [...prev, template]);
 
-      // Gera de imediato todos os meses devidos, incluindo o que o usuário
-      // acabou de lançar (evita duplicar o próprio lançamento digitado).
       const due = generateDueTransactions([template], transactions, new Date().toISOString().slice(0, 10));
-      setTransactions((prev) => [...due, ...prev]);
+      const created = await insertTransactions(user.id, due);
+      setTransactions((prev) => [...created, ...prev]);
       return;
     }
 
-    setTransactions((prev) => [{ ...data, id: crypto.randomUUID() }, ...prev]);
+    const created = await insertTransaction(user.id, data);
+    if (created) setTransactions((prev) => [created, ...prev]);
   }
 
   function handleEdit(transaction: Transaction) {
@@ -162,14 +197,18 @@ export default function App() {
     setFormOpen(true);
   }
 
-  function handleDelete(id: string) {
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
+  async function handleDelete(id: string) {
+    const ok = await deleteTransaction(id);
+    if (ok) setTransactions((prev) => prev.filter((t) => t.id !== id));
   }
 
-  function handleStopRecurring(recurringId: string) {
-    setRecurringTemplates((prev) =>
-      prev.map((tpl) => (tpl.id === recurringId ? { ...tpl, active: false } : tpl))
-    );
+  async function handleStopRecurring(recurringId: string) {
+    const ok = await deactivateTemplate(recurringId);
+    if (ok) {
+      setRecurringTemplates((prev) =>
+        prev.map((tpl) => (tpl.id === recurringId ? { ...tpl, active: false } : tpl))
+      );
+    }
   }
 
   function handleNewClick() {
@@ -188,7 +227,13 @@ export default function App() {
       <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <header className="mb-8 flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Avatar avatar={user.avatar} name={user.name} size="md" />
+            <button
+              onClick={() => setProfileOpen(true)}
+              aria-label="Editar perfil"
+              className="rounded-full transition-shadow focus-ring hover:ring-2 hover:ring-border"
+            >
+              <Avatar avatar={user.avatar} name={user.name} size="md" />
+            </button>
             <div>
               <h1 className="text-lg font-semibold text-ink">Finanças</h1>
               <p className="text-sm text-muted">Olá, {user.name.split(" ")[0]}</p>
@@ -206,32 +251,38 @@ export default function App() {
           </div>
         </header>
 
-        <section className="mb-8">
-          <SummaryCards totalIncome={totals.income} totalExpense={totals.expense} />
-        </section>
+        {loadingData ? (
+          <p className="py-16 text-center text-sm text-muted">Carregando seus dados...</p>
+        ) : (
+          <>
+            <section className="mb-8">
+              <SummaryCards totalIncome={totals.income} totalExpense={totals.expense} />
+            </section>
 
-        <section className="mb-8">
-          <CategoryChart transactions={monthFiltered} />
-        </section>
+            <section className="mb-8">
+              <CategoryChart transactions={monthFiltered} />
+            </section>
 
-        <section className="mb-5">
-          <Filters
-            months={months}
-            selectedMonth={selectedMonth}
-            onMonthChange={setSelectedMonth}
-            selectedCategory={selectedCategory}
-            onCategoryChange={setSelectedCategory}
-          />
-        </section>
+            <section className="mb-5">
+              <Filters
+                months={months}
+                selectedMonth={selectedMonth}
+                onMonthChange={setSelectedMonth}
+                selectedCategory={selectedCategory}
+                onCategoryChange={setSelectedCategory}
+              />
+            </section>
 
-        <section>
-          <TransactionList
-            transactions={filtered}
-            onDelete={handleDelete}
-            onEdit={handleEdit}
-            onStopRecurring={handleStopRecurring}
-          />
-        </section>
+            <section>
+              <TransactionList
+                transactions={filtered}
+                onDelete={handleDelete}
+                onEdit={handleEdit}
+                onStopRecurring={handleStopRecurring}
+              />
+            </section>
+          </>
+        )}
       </div>
 
       <TransactionForm
@@ -243,6 +294,8 @@ export default function App() {
         onSubmit={handleSubmit}
         editingTransaction={editingTransaction}
       />
+
+      <ProfileEditDialog open={profileOpen} onOpenChange={setProfileOpen} user={user} onUpdated={setUser} />
     </div>
   );
 }

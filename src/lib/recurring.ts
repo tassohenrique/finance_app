@@ -1,20 +1,81 @@
-import { RecurringTemplate, Transaction } from "@/types";
+import { supabase } from "@/lib/supabase";
+import { Category, RecurringTemplate, Transaction, TransactionType } from "@/types";
 
-function templatesKey(userId: string) {
-  return `financas:recurring:${userId}`;
+interface TemplateRow {
+  id: string;
+  description: string;
+  amount: number;
+  type: TransactionType;
+  category: Category;
+  day_of_month: number;
+  start_month: string;
+  active: boolean;
 }
 
-export function loadTemplates(userId: string): RecurringTemplate[] {
-  try {
-    return JSON.parse(localStorage.getItem(templatesKey(userId)) ?? "[]") as RecurringTemplate[];
-  } catch {
+function fromRow(row: TemplateRow): RecurringTemplate {
+  return {
+    id: row.id,
+    description: row.description,
+    amount: Number(row.amount),
+    type: row.type,
+    category: row.category,
+    dayOfMonth: row.day_of_month,
+    startMonth: row.start_month,
+    active: row.active,
+  };
+}
+
+export async function loadTemplates(userId: string): Promise<RecurringTemplate[]> {
+  const { data, error } = await supabase
+    .from("recurring_templates")
+    .select("*")
+    .eq("user_id", userId);
+
+  if (error) {
+    console.error("Erro ao carregar recorrências:", error.message);
     return [];
   }
+  return (data as TemplateRow[]).map(fromRow);
 }
 
-export function saveTemplates(userId: string, templates: RecurringTemplate[]) {
-  localStorage.setItem(templatesKey(userId), JSON.stringify(templates));
+export async function insertTemplate(
+  userId: string,
+  tpl: Omit<RecurringTemplate, "id">
+): Promise<RecurringTemplate | null> {
+  const { data, error } = await supabase
+    .from("recurring_templates")
+    .insert({
+      user_id: userId,
+      description: tpl.description,
+      amount: tpl.amount,
+      type: tpl.type,
+      category: tpl.category,
+      day_of_month: tpl.dayOfMonth,
+      start_month: tpl.startMonth,
+      active: tpl.active,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.error("Erro ao criar recorrência:", error.message);
+    return null;
+  }
+  return fromRow(data as TemplateRow);
 }
+
+export async function deactivateTemplate(id: string): Promise<boolean> {
+  const { error } = await supabase.from("recurring_templates").update({ active: false }).eq("id", id);
+  if (error) {
+    console.error("Erro ao parar recorrência:", error.message);
+    return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------
+// Lógica pura de datas (sem chamadas de rede) — igual à versão anterior.
+// ------------------------------------------------------------------
 
 function daysInMonth(year: number, monthIndex0: number): number {
   return new Date(year, monthIndex0 + 1, 0).getDate();
@@ -39,21 +100,21 @@ function monthsFromTo(startMonth: string, endMonth: string): string[] {
 }
 
 /**
- * Verifica os templates ativos e cria os lançamentos que ainda não existem
- * para os meses entre o início da recorrência e o mês atual — assim o
- * aluguel (por exemplo) aparece sozinho todo mês, sem relançar manualmente.
+ * A partir dos templates ativos, calcula quais lançamentos ainda faltam
+ * (do início da recorrência até o mês atual) e retorna os objetos prontos
+ * para inserir no banco — assim o aluguel aparece sozinho todo mês.
  */
 export function generateDueTransactions(
   templates: RecurringTemplate[],
   existing: Transaction[],
   todayIso: string
-): Transaction[] {
+): Omit<Transaction, "id">[] {
   const currentMonth = todayIso.slice(0, 7);
   const existingKeys = new Set(
     existing.filter((t) => t.recurringId).map((t) => `${t.recurringId}:${t.date.slice(0, 7)}`)
   );
 
-  const generated: Transaction[] = [];
+  const generated: Omit<Transaction, "id">[] = [];
 
   templates
     .filter((tpl) => tpl.active)
@@ -67,7 +128,6 @@ export function generateDueTransactions(
         const date = `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 
         generated.push({
-          id: crypto.randomUUID(),
           description: tpl.description,
           amount: tpl.amount,
           type: tpl.type,

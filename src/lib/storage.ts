@@ -1,38 +1,123 @@
-import { Transaction } from "@/types";
+import { supabase } from "@/lib/supabase";
+import { Category, Transaction, TransactionType } from "@/types";
 
-function storageKey(userId: string) {
-  return `financas:transactions:${userId}`;
+interface TransactionRow {
+  id: string;
+  description: string;
+  amount: number;
+  type: TransactionType;
+  date: string;
+  category: Category;
+  recurring_id: string | null;
 }
 
-export function loadTransactions(userId: string): Transaction[] {
-  try {
-    const raw = localStorage.getItem(storageKey(userId));
-    if (!raw) return seedData();
-    return JSON.parse(raw) as Transaction[];
-  } catch {
-    return seedData();
-  }
-}
-
-export function saveTransactions(userId: string, transactions: Transaction[]) {
-  localStorage.setItem(storageKey(userId), JSON.stringify(transactions));
-}
-
-// Dados iniciais apenas para demonstrar a interface no primeiro acesso do usuário.
-function seedData(): Transaction[] {
-  const today = new Date();
-  const iso = (offsetDays: number) => {
-    const d = new Date(today);
-    d.setDate(d.getDate() - offsetDays);
-    return d.toISOString().slice(0, 10);
+function fromRow(row: TransactionRow): Transaction {
+  return {
+    id: row.id,
+    description: row.description,
+    amount: Number(row.amount),
+    type: row.type,
+    date: row.date,
+    category: row.category,
+    recurringId: row.recurring_id ?? undefined,
   };
+}
 
-  return [
-    { id: crypto.randomUUID(), description: "Salário", amount: 6200, type: "receita", date: iso(3), category: "Outros" },
-    { id: crypto.randomUUID(), description: "Aluguel", amount: 1450, type: "despesa", date: iso(2), category: "Custo Fixo" },
-    { id: crypto.randomUUID(), description: "Supermercado", amount: 480.32, type: "despesa", date: iso(1), category: "Mercado" },
-    { id: crypto.randomUUID(), description: "Gasolina", amount: 210, type: "despesa", date: iso(4), category: "Gasolina / Transporte" },
-    { id: crypto.randomUUID(), description: "Ração e petiscos", amount: 95.5, type: "despesa", date: iso(5), category: "Pets" },
-    { id: crypto.randomUUID(), description: "Cinema", amount: 68, type: "despesa", date: iso(6), category: "Lazer" },
-  ];
+export async function loadTransactions(userId: string): Promise<Transaction[]> {
+  const { data, error } = await supabase
+    .from("transactions")
+    .select("*")
+    .eq("user_id", userId)
+    .order("date", { ascending: false });
+
+  if (error) {
+    console.error("Erro ao carregar transações:", error.message);
+    return [];
+  }
+  return (data as TransactionRow[]).map(fromRow);
+}
+
+export async function insertTransaction(
+  userId: string,
+  t: Omit<Transaction, "id">
+): Promise<Transaction | null> {
+  const { data, error } = await supabase
+    .from("transactions")
+    .insert({
+      user_id: userId,
+      description: t.description,
+      amount: t.amount,
+      type: t.type,
+      date: t.date,
+      category: t.category,
+      recurring_id: t.recurringId ?? null,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.error("Erro ao criar transação:", error.message);
+    return null;
+  }
+  return fromRow(data as TransactionRow);
+}
+
+/** Insere várias transações de uma vez (usado ao gerar meses de recorrência). */
+export async function insertTransactions(
+  userId: string,
+  items: Omit<Transaction, "id">[]
+): Promise<Transaction[]> {
+  if (items.length === 0) return [];
+
+  const { data, error } = await supabase
+    .from("transactions")
+    .insert(
+      items.map((t) => ({
+        user_id: userId,
+        description: t.description,
+        amount: t.amount,
+        type: t.type,
+        date: t.date,
+        category: t.category,
+        recurring_id: t.recurringId ?? null,
+      }))
+    )
+    .select();
+
+  if (error) {
+    console.error("Erro ao gerar lançamentos recorrentes:", error.message);
+    return [];
+  }
+  return (data as TransactionRow[]).map(fromRow);
+}
+
+export async function updateTransaction(
+  id: string,
+  patch: Omit<Transaction, "id" | "recurringId">
+): Promise<boolean> {
+  const { error } = await supabase
+    .from("transactions")
+    .update({
+      description: patch.description,
+      amount: patch.amount,
+      type: patch.type,
+      date: patch.date,
+      category: patch.category,
+    })
+    .eq("id", id);
+
+  if (error) {
+    console.error("Erro ao atualizar transação:", error.message);
+    return false;
+  }
+  return true;
+}
+
+export async function deleteTransaction(id: string): Promise<boolean> {
+  const { error } = await supabase.from("transactions").delete().eq("id", id);
+  if (error) {
+    console.error("Erro ao excluir transação:", error.message);
+    return false;
+  }
+  return true;
 }
