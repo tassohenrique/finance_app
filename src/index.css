@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --ink: 24 24 27;
+    --canvas: 255 255 255;
+    --subtle: 246 246 245;
+    --border: 231 231 229;
+    --muted: 138 138 133;
+    --income: 31 138 95;
+    --income-soft: 231 245 238;
+    --expense: 224 90 68;
+    --expense-soft: 251 234 230;
+  }
+
+  .dark {
+    --ink: 244 244 245;
+    --canvas: 17 17 19;
+    --subtle: 27 27 30;
+    --border: 40 40 44;
+    --muted: 148 148 143;
+    --income: 74 200 150;
+    --income-soft: 22 47 39;
+    --expense: 240 120 100;
+    --expense-soft: 51 28 25;
+  }
+
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-canvas text-ink transition-colors duration-200;
+    font-feature-settings: "cv11", "ss01";
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer utilities {
+  .focus-ring {
+    @apply outline-none focus-visible:ring-2 focus-visible:ring-ink/70 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas;
+  }
+}
