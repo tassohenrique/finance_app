@@ -91,10 +91,11 @@ login.
 Ao marcar "Repetir todo mês" no formulário, o lançamento vira um "template"
 salvo na tabela `recurring_templates`, e a aplicação gera automaticamente a
 ocorrência de cada mês — inclusive meses que passaram enquanto você não
-abriu o app — sempre no mesmo dia (ajustado para meses mais curtos, como
-fevereiro). Editar uma ocorrência já gerada só muda aquele mês; para parar
-a repetição dali em diante, use o ícone de repetição no lançamento na
-lista.
+abriu o app, e também o mês seguinte ao atual, para você já ver e planejar
+o próximo lançamento — sempre no mesmo dia (ajustado para meses mais
+curtos, como fevereiro). Editar uma ocorrência já gerada só muda aquele
+mês; para parar a repetição dali em diante, use o ícone de repetição no
+lançamento na lista.
 
 ## Estrutura de pastas
 

@@ -17,6 +17,10 @@ const categoryDot: Record<string, string> = {
   Mercado: "bg-sky-400",
   Compras: "bg-pink-400",
   Pets: "bg-teal-400",
+  Salário: "bg-income",
+  Freelance: "bg-emerald-400",
+  Bonificação: "bg-lime-400",
+  Investimentos: "bg-cyan-400",
   Outros: "bg-zinc-300",
 };
 
@@ -40,7 +44,9 @@ export function TransactionList({ transactions, onDelete, onEdit, onStopRecurrin
             key={t.id}
             className="group flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-subtle/60"
           >
-            <span className={cn("h-2 w-2 shrink-0 rounded-full", categoryDot[t.category])} />
+            <span
+              className={cn("h-2 w-2 shrink-0 rounded-full", categoryDot[t.category] ?? "bg-zinc-300")}
+            />
 
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5 truncate text-sm font-medium text-ink">

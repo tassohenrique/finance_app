@@ -3,7 +3,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
-import { CATEGORIES, Category, Transaction, TransactionType } from "@/types";
+import { categoriesFor, Category, Transaction, TransactionType } from "@/types";
 import { cn } from "@/lib/utils";
 
 interface TransactionFormProps {
@@ -39,6 +39,15 @@ export function TransactionForm({
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = Boolean(editingTransaction);
+  const availableCategories = categoriesFor(type);
+
+  function handleTypeChange(nextType: TransactionType) {
+    setType(nextType);
+    const nextCategories = categoriesFor(nextType);
+    if (!nextCategories.includes(category)) {
+      setCategory(nextCategories[0]);
+    }
+  }
 
   useEffect(() => {
     if (open && editingTransaction) {
@@ -103,7 +112,7 @@ export function TransactionForm({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => setType("receita")}
+            onClick={() => handleTypeChange("receita")}
             className={cn(
               "rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-ring",
               type === "receita"
@@ -115,7 +124,7 @@ export function TransactionForm({
           </button>
           <button
             type="button"
-            onClick={() => setType("despesa")}
+            onClick={() => handleTypeChange("despesa")}
             className={cn(
               "rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-ring",
               type === "despesa"
@@ -156,7 +165,7 @@ export function TransactionForm({
         <div>
           <label className="mb-2 block text-sm font-medium text-ink">Categoria</label>
           <div className="flex flex-wrap gap-2">
-            {CATEGORIES.map((c) => (
+            {availableCategories.map((c) => (
               <Chip key={c} type="button" active={category === c} onClick={() => setCategory(c)}>
                 {c}
               </Chip>

@@ -7,9 +7,13 @@ export type Category =
   | "Mercado"
   | "Compras"
   | "Pets"
+  | "Salário"
+  | "Freelance"
+  | "Bonificação"
+  | "Investimentos"
   | "Outros";
 
-export const CATEGORIES: Category[] = [
+export const EXPENSE_CATEGORIES: Category[] = [
   "Custo Fixo",
   "Lazer",
   "Gasolina / Transporte",
@@ -18,6 +22,24 @@ export const CATEGORIES: Category[] = [
   "Pets",
   "Outros",
 ];
+
+export const INCOME_CATEGORIES: Category[] = [
+  "Salário",
+  "Freelance",
+  "Bonificação",
+  "Investimentos",
+  "Outros",
+];
+
+/** Todas as categorias, sem repetir "Outros" — usado nos filtros, que misturam receitas e despesas. */
+export const CATEGORIES: Category[] = [
+  ...EXPENSE_CATEGORIES.slice(0, -1),
+  ...INCOME_CATEGORIES,
+];
+
+export function categoriesFor(type: TransactionType): Category[] {
+  return type === "receita" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+}
 
 export type Avatar =
   | { type: "photo"; value: string } // data URL

@@ -34,9 +34,11 @@ lucide-react. Deploy: GitHub → Vercel (deploy automático a cada push na
 - **Lançamentos recorrentes**: usuário marca "repetir todo mês" e isso
   vira um "template" (`recurring_templates`). A cada carregamento do app,
   `generateDueTransactions()` (`src/lib/recurring.ts`) calcula quais meses
-  ainda faltam gerar (do início da recorrência até o mês atual) e insere
-  as transações que faltam — não é um cron job, é gerado sob demanda ao
-  abrir o app. Editar uma ocorrência não afeta o template.
+  ainda faltam gerar (do início da recorrência até o mês *seguinte* ao
+  atual — um mês de antecedência, para o usuário já ver/planejar o
+  próximo lançamento) e insere as transações que faltam — não é um cron
+  job, é gerado sob demanda ao abrir o app. Editar uma ocorrência não
+  afeta o template.
 - **Todo o texto da interface é em português do Brasil.**
 
 ## Limitações conhecidas / dívidas técnicas

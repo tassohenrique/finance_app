@@ -81,6 +81,14 @@ function daysInMonth(year: number, monthIndex0: number): number {
   return new Date(year, monthIndex0 + 1, 0).getDate();
 }
 
+/** Soma 1 mês a uma chave "yyyy-mm". */
+function addMonth(monthKeyStr: string): string {
+  const [y, m] = monthKeyStr.split("-").map(Number);
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextY = m === 12 ? y + 1 : y;
+  return `${nextY}-${String(nextM).padStart(2, "0")}`;
+}
+
 /** Lista de meses "yyyy-mm", do início ao fim, inclusive. */
 function monthsFromTo(startMonth: string, endMonth: string): string[] {
   const [sy, sm] = startMonth.split("-").map(Number);
@@ -101,8 +109,10 @@ function monthsFromTo(startMonth: string, endMonth: string): string[] {
 
 /**
  * A partir dos templates ativos, calcula quais lançamentos ainda faltam
- * (do início da recorrência até o mês atual) e retorna os objetos prontos
- * para inserir no banco — assim o aluguel aparece sozinho todo mês.
+ * (do início da recorrência até o mês seguinte ao atual) e retorna os
+ * objetos prontos para inserir no banco — assim o aluguel aparece sozinho
+ * todo mês, e o próximo mês já fica visível com antecedência para
+ * planejamento.
  */
 export function generateDueTransactions(
   templates: RecurringTemplate[],
@@ -110,6 +120,7 @@ export function generateDueTransactions(
   todayIso: string
 ): Omit<Transaction, "id">[] {
   const currentMonth = todayIso.slice(0, 7);
+  const lookaheadMonth = addMonth(currentMonth);
   const existingKeys = new Set(
     existing.filter((t) => t.recurringId).map((t) => `${t.recurringId}:${t.date.slice(0, 7)}`)
   );
@@ -119,7 +130,7 @@ export function generateDueTransactions(
   templates
     .filter((tpl) => tpl.active)
     .forEach((tpl) => {
-      monthsFromTo(tpl.startMonth, currentMonth).forEach((monthKeyStr) => {
+      monthsFromTo(tpl.startMonth, lookaheadMonth).forEach((monthKeyStr) => {
         const key = `${tpl.id}:${monthKeyStr}`;
         if (existingKeys.has(key)) return;
 
