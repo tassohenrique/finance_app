@@ -1,5 +1,12 @@
 # Finanças — Controle Financeiro Pessoal
 
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-Bundler-646CFF?logo=vite&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-typed-3178C6?logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-styling-06B6D4?logo=tailwindcss&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%2B%20Auth%20%2B%20Storage-3FCF8E?logo=supabase&logoColor=white)
+![Deploy](https://img.shields.io/badge/deploy-Vercel-000000?logo=vercel&logoColor=white)
+
 Aplicação web para lançar receitas e despesas (inclusive recorrentes, como
 aluguel), acompanhar saldo, ver a distribuição de gastos por categoria e
 alternar entre modo claro e escuro. Login, banco de dados e fotos de perfil
@@ -8,6 +15,10 @@ e só enxerga os próprios dados.
 
 Stack: React + Vite + TypeScript + Tailwind CSS + Radix UI (padrão
 shadcn/ui) + Recharts + Supabase (Postgres + Auth + Storage) + lucide-react.
+
+## Screenshot
+
+![Tela de login do Finanças](docs/screenshot.png)
 
 ## 1. Crie o projeto no Supabase
 
